@@ -2,7 +2,7 @@
 
 Local Windows 11 HDR grading editor for the NVIDIA RTX 2070. Start **Start HDR Studio.cmd**. Close any old prototype window and launch again to use the new editor.
 
-**Experimental project.** Film stock and fine-effect changes in the interactive preview are currently under investigation. Vignette changes respond, but the reported film/grain visibility issue has not yet been resolved. Numerical reference checks and export checks do not replace this outstanding interactive-preview check.
+**Experimental project.** Film and grading controls are checked through their live Qt signal/timer path against actual GPU preview pixels. Stock defaults use fine grain and restrained optical effects; stronger creative settings and effect-size controls are available.
 
 ## Set up from source
 
@@ -19,7 +19,7 @@ The application is developed and tested on an RTX 2070. HDR preview additionally
 ## Editing and export
 
 1. Open a video and select the profile used when it was recorded. BT.709 tags on a DJI file do not establish whether it was recorded in D-Log M.
-2. Click **Load preview**. Adjust the twelve grading controls while paused or playing. For Action 6 D-Log M, choose a film stock and adjust its effects. **Before grade** bypasses manual grading and all film effects through the original neutral camera/delivery path.
+2. Click **Load preview**. Adjust the twelve grading controls while paused or playing. For Action 6 D-Log M, choose a film stock and adjust its effects. **Before grade** bypasses manual grading and all film effects through the original neutral camera/delivery path. Editing a grade or film control returns to the edited view, and the preview status identifies the active stock or bypass state.
 3. Use the timeline or frame buttons to seek. **Mark in** includes the current frame; **Mark out** includes the current frame and ends immediately after it.
 4. Save a preset for the grade, or a project for the source, recording profile, grade, trim and export settings.
 5. Click **Export HLG**. The default is 75 Mbps, HEVC Main10, 10-bit limited-range Rec.2020/Rec.2100 HLG, at the source resolution and frame rate. Constant-quality encoding is also available; lower CQ means higher quality.
@@ -43,9 +43,14 @@ If Film stock is disabled, use **Use Action 6 D-Log M profile** beneath it for f
 
 - **Gold 200** starts with balanced V2. **Shadow-open V3** applies its complete alternate treatment: bounded 0.6-stop shadow expansion, paired 2.8 toe/shoulder sharpness, +0.75-stop negative exposure, -0.4-stop display exposure, 36-nit gray and 0.03-nit creative black.
 - **Ektar 100** retains V2's root-polynomial camera fit, density coupling, fine dual-scale grain, selective OkLab color and HLG highlight rendering. Its current V2 script defaults take precedence over the older render guide.
-- **Halation**, **Grain** and **Acutance** have switches and 0–200% strength controls; 100% reproduces each stock's supplied default. **Film softness** is the optical blend, starting at 82% for Gold and 90% for Ektar. Acutance acts within the negative; the manual Sharpness control remains separate.
+- **Halation**, **Grain** and **Acutance** have On/Off switches and 0–1000% strength controls; 100% reproduces each stock's supplied default. Above 100% is an optional creative boost. **Halation size** and **Grain size** scale their spatial radius from 0.25× to 4×, independently of strength. The default 1× retains the original stock's spatial response.
+- **Film softness** is the optical blend, starting at 82% for Gold and 90% for Ektar. **Softness size** scales its radius from 0.25× to 8×. Acutance acts within the negative; the manual Sharpness control remains separate.
 - **Bloom** and **Vignette** start disabled. Bloom has strength, size (Gaussian sigma in pixels at 3840-pixel width) and highlight threshold in nits. Vignette has strength, radius and feather, expressed as fractions of the image's center-to-corner distance.
 - Choosing another stock restores its film defaults and retains the manual grade. **Reset film** restores the current stock's defaults, including balanced Gold. **Reset grade** resets only the twelve manual controls.
+
+Editing an effect's amount or size turns it on; setting its amount to zero turns it off. Editing a size when its amount is zero restores that stock's default amount. On/Off switches retain the last positive amount for comparisons. Preset loading and resets preserve their stored switch states, including disabled bloom and vignette. Continuous slider dragging updates the preview without waiting for release.
+
+For a clearly visible grain check, try **Grain 500%**, **Grain size 2×**, then inspect at **1:1**. Use lower strengths for the original fine-grain appearance. Selecting a stock immediately updates the loaded frame; if the recording profile is awaiting reload, the editor applies it automatically while retaining the frame position. The **Load preview** button also retains the current frame when reloading the same clip.
 
 Film processing is available only for confirmed Action 6 D-Log M footage. Changing to another input profile selects None. Grain is repeatable from its saved seed and absolute source-frame number, so full-resolution paused preview and export agree. Reduced-resolution playback uses resolution-scaled film effects; Auto preview may step down to half or quarter resolution. Export always processes full resolution. Full 4K film processing is heavier than the neutral grade; 4K60 real-time playback is not guaranteed.
 
@@ -87,6 +92,7 @@ python validate_gui_export.py 'path-to-clip.MP4'
 python validate_film.py 'path-to-clip.MP4'
 python validate_film_editor.py 'path-to-clip.MP4'
 python validate_preview.py 'path-to-clip.MP4'
+python validate_controls.py 'path-to-clip.MP4'
 python validate_workflow.py 'path-to-clip.MP4' gold200
 python validate_workflow.py 'path-to-clip.MP4' ektar100
 ```
@@ -94,6 +100,8 @@ python validate_workflow.py 'path-to-clip.MP4' ektar100
 `film-results.json` records uncompressed GPU/CPU HLG comparison errors and grain statistics. `film-editor-results.json` covers film UI behavior, compatibility, Auto playback and a real film-enabled GUI export. Stock-specific workflow reports cover audio, trim timing, cancellation and overwrite refusal. Tests use separate output directories and never alter the original reference scripts or recordings.
 
 `preview-results.json` covers wheel zoom, drag panning, cursor anchoring, native-pixel viewing with display scaling, bounds after resizing, playback/pause behavior, GPU preview pixel agreement and unchanged full-resolution film masters and export pixels. Preview readbacks are requested explicitly by this test; ordinary navigation performs none.
+
+`controls-results.json` records rendered pixel differences for both stock selections, Gold shadow-open, every effect amount/size/switch, the grain seed, and all twelve manual controls with and without a film stock. These checks use normal Qt events without calling `apply_grade` directly. They also cover continuous edits, effect activation, exiting Before view, old preset compatibility and profile reloads retaining the current frame.
 
 With default film effects on the RTX 2070, a 360-frame 3840×2160/59.94 HLG export measured approximately **17.1 fps for Gold 200** and **12.1 fps for Ektar 100**, excluding engine setup and audio muxing. Uncompressed film comparisons across neutral ramps, color patches, edges and sampled DJI frames were below 0.07 of a 10-bit HLG code on average, with 99th-percentile errors below 0.18 codes. These comparisons used grain disabled; separate checks verified grain amplitude, channel correlation, spatial correlation and repeatability against the CPU reference. Encoded Ektar output agreed with the full-resolution preview master within approximately 3.15 luma codes on average at the default 75 Mbps.
 

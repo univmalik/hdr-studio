@@ -7,8 +7,10 @@ import numpy as np
 
 STOCKS = ('none', 'gold200', 'ektar100')
 LUT = Path(__file__).parent / 'assets' / 'DJI_OSMO_Action_6_D-LogM_to_Rec709.cube'
-EFFECTS = {'halation': (0, 200), 'grain': (0, 200), 'acutance': (0, 200),
-           'softness': (0, 100), 'bloom_strength': (0, 100), 'bloom_size': (1, 80),
+EFFECTS = {'halation': (0, 1000), 'halation_size': (.25, 4),
+           'grain': (0, 1000), 'grain_size': (.25, 4), 'acutance': (0, 1000),
+           'softness': (0, 100), 'softness_size': (.25, 8),
+           'bloom_strength': (0, 100), 'bloom_size': (1, 80),
            'bloom_threshold': (0, 1000), 'vignette_strength': (0, 100),
            'vignette_radius': (0, .95), 'vignette_feather': (.05, 1)}
 
@@ -18,6 +20,7 @@ def defaults(stock='none'):
     return dict(stock=stock, treatment='balanced', seed=2008 if stock=='ektar100' else 1948,
                 halation_enabled=True, halation=100., grain_enabled=True, grain=100.,
                 acutance_enabled=True, acutance=100., softness=90. if stock=='ektar100' else 82.,
+                halation_size=1., grain_size=1., softness_size=1.,
                 bloom_enabled=False, bloom_strength=15., bloom_size=24., bloom_threshold=203.,
                 vignette_enabled=False, vignette_strength=20., vignette_radius=.45, vignette_feather=.55)
 
@@ -45,6 +48,20 @@ def validate_film(value=None, profile=None):
         raise ValueError('Film grain seed must be an integer from 0 to 2147483647.')
     return result
 
+def adjusted_config(original, f):
+    """Apply creative controls without changing the stock's 100% / 1x defaults."""
+    c=deepcopy(original)
+    c.film_psf_strength=f['softness']/100
+    c.film_psf_sigma_mm*=f['softness_size']
+    c.halation_strength*=f['halation']/100 if f['halation_enabled'] else 0
+    c.halation_sigma_mm=tuple(s*f['halation_size'] for s in c.halation_sigma_mm)
+    c.grain_strength*=f['grain']/100 if f['grain_enabled'] else 0
+    if f['stock']=='gold200':c.grain_spatial_sigma_mm*=f['grain_size']
+    else:
+        c.grain_fine_sigma_mm*=f['grain_size'];c.grain_clump_sigma_mm*=f['grain_size']
+    c.adjacency_amount*=f['acutance']/100 if f['acutance_enabled'] else 0
+    return c
+
 @lru_cache(maxsize=3)
 def model(stock, treatment='balanced'):
     if stock=='gold200':
@@ -64,11 +81,7 @@ def model(stock, treatment='balanced'):
 
 @lru_cache(maxsize=24)
 def _payload(items):
-    f=dict(items); m,original,t=model(f['stock'],f['treatment']); c=deepcopy(original)
-    c.film_psf_strength=f['softness']/100
-    c.halation_strength*=f['halation']/100 if f['halation_enabled'] else 0
-    c.grain_strength*=f['grain']/100 if f['grain_enabled'] else 0
-    c.adjacency_amount*=f['acutance']/100 if f['acutance_enabled'] else 0
+    f=dict(items); m,original,t=model(f['stock'],f['treatment']); c=adjusted_config(original,f)
     p=np.zeros((64,4),np.float32)
     def put(i,x):
         a=np.asarray(x,dtype=np.float32).ravel();p[i,:len(a)]=a
@@ -116,11 +129,7 @@ def set_film(engine,value=None,profile=4):
 
 def reference(encoded, settings):
     """CPU validation oracle; never used for playback or export."""
-    f=validate_film(settings,4);m,original,t=model(f['stock'],f['treatment']);c=deepcopy(original)
-    c.film_psf_strength=f['softness']/100
-    c.halation_strength*=f['halation']/100 if f['halation_enabled'] else 0
-    c.grain_strength*=f['grain']/100 if f['grain_enabled'] else 0
-    c.adjacency_amount*=f['acutance']/100 if f['acutance_enabled'] else 0
+    f=validate_film(settings,4);m,original,t=model(f['stock'],f['treatment']);c=adjusted_config(original,f)
     rng=np.random.default_rng(f['seed'])
     if f['stock']=='ektar100': return m.film_process_frame_hlg_v2(encoded,c,rng,t)
     scene=m.approximate_dlogm_to_rec2020(encoded,t)

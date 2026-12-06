@@ -21,6 +21,9 @@ from film import defaults as film_defaults,validate_film,set_film,EFFECTS,STOCKS
 from preview_view import PreviewView
 
 CONTROLS=[('Exposure',-5,5,.01),('Brightness',-1,1,.01),('Contrast',.2,2.5,.01),('Saturation',0,2,.01),('Vibrance',-1,1,.01),('Highlights',-2,2,.01),('Shadows',-2,2,.01),('Whites',-2,2,.01),('Blacks',-1,1,.01),('Temperature',2000,12000,100),('Tint',-1,1,.01),('Sharpness',0,2,.01)]
+FILM_GROUPS={'halation':('halation','halation_size'),'grain':('grain','grain_size','seed'),
+             'acutance':('acutance',),'bloom':('bloom_strength','bloom_size','bloom_threshold'),
+             'vignette':('vignette_strength','vignette_radius','vignette_feather')}
 
 def inspect_video(path):
     p=subprocess.run([str(BIN/'ffprobe.exe'),'-v','error','-show_streams','-show_format','-of','json',str(path)],capture_output=True,text=True,check=True,creationflags=subprocess.CREATE_NO_WINDOW)
@@ -114,7 +117,7 @@ class Window(QMainWindow):
             b=QPushButton(text);b.clicked.connect(slot);transport.addWidget(b);self.transport_buttons.append(b)
             if text=='Play': self.play_button=b
         self.play_button.setEnabled(False);left.addLayout(transport)
-        tools=QHBoxLayout();self.before=QCheckBox('Before grade');self.before.toggled.connect(self.grade_changed);tools.addWidget(self.before);self.preview_quality=QComboBox();self.preview_quality.addItems(['Auto preview','Full','Half','Quarter']);self.preview_quality.currentIndexChanged.connect(self.quality_changed);tools.addWidget(self.preview_quality);self.time_label=QLabel('00:00 / 00:00');tools.addWidget(self.time_label);left.addLayout(tools)
+        tools=QHBoxLayout();self.before=QCheckBox('Before grade');self.before.setToolTip('Bypass all grading and film effects. Changing a grade or film setting returns to the edited view.');self.before.toggled.connect(self.before_changed);tools.addWidget(self.before);self.preview_quality=QComboBox();self.preview_quality.addItems(['Auto preview','Full','Half','Quarter']);self.preview_quality.currentIndexChanged.connect(self.quality_changed);tools.addWidget(self.preview_quality);self.time_label=QLabel('00:00 / 00:00');tools.addWidget(self.time_label);left.addLayout(tools)
         viewtools=QHBoxLayout();viewtools.addWidget(QLabel('Still view'))
         self.zoom_out=QPushButton('−');self.zoom_out.setMaximumWidth(32);self.zoom_out.clicked.connect(lambda:self.zoom_preview(.8));viewtools.addWidget(self.zoom_out)
         self.zoom_spin=QDoubleSpinBox();self.zoom_spin.setRange(.05,64);self.zoom_spin.setDecimals(2);self.zoom_spin.setSingleStep(.25);self.zoom_spin.setSuffix('×');self.zoom_spin.setValue(1);self.zoom_spin.setToolTip('Zoom relative to Fit. Use 1:1 for one source pixel per display pixel.');self.zoom_spin.valueChanged.connect(self.set_preview_zoom);viewtools.addWidget(self.zoom_spin)
@@ -128,27 +131,28 @@ class Window(QMainWindow):
         panel=QWidget();panel.setMinimumWidth(300);panel.setMaximumWidth(360);controls=QVBoxLayout(panel);controls.addWidget(QLabel('Film stock  -  Action 6 D-Log M'))
         self.film_stock=QComboBox();self.film_stock.addItems(['None','Gold 200','Ektar 100']);self.film_stock.setEnabled(False);controls.addWidget(self.film_stock)
         self.film_stock.setToolTip('Choose Action 6 D-Log M as the recording profile to enable the film stocks.')
+        self.film_help=QLabel('100% / 1× = stock defaults. Raise strength and size for a stronger look; use 1:1 to inspect grain.');self.film_help.setWordWrap(True);controls.addWidget(self.film_help)
         self.film_profile_hint=QLabel('For footage recorded in Action 6 D-Log M, select that recording profile to enable Gold 200 and Ektar 100.');self.film_profile_hint.setWordWrap(True);controls.addWidget(self.film_profile_hint)
         self.film_profile_button=QPushButton('Use Action 6 D-Log M profile');self.film_profile_button.setToolTip('Select this recording profile and load the preview when a video is open.');self.film_profile_button.clicked.connect(self.enable_film_profile);controls.addWidget(self.film_profile_button)
         scroll=QScrollArea();scroll.setWidgetResizable(True);formwidget=QWidget();form=QFormLayout(formwidget);self.spins=[]
         self.film_box=QWidget();filmform=QFormLayout(self.film_box);filmform.setContentsMargins(0,0,0,0);filmform.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         self.film_treatment=QComboBox();self.film_treatment.addItems(['Balanced V2','Shadow-open V3']);filmform.addRow('Gold treatment',self.film_treatment)
-        self.film_spins={};self.film_checks={}
-        names={'halation':'Halation %','grain':'Grain %','softness':'Film softness %','acutance':'Acutance %','bloom_strength':'Bloom %','bloom_size':'Bloom size (4K px)','bloom_threshold':'Bloom threshold (nits)','vignette_strength':'Vignette %','vignette_radius':'Vignette radius','vignette_feather':'Vignette feather'}
+        self.film_spins={};self.film_checks={};self.film_sliders={}
+        names={'halation':'Halation %','halation_size':'Halation size ×','grain':'Grain %','grain_size':'Grain size ×','softness':'Film softness %','softness_size':'Softness size ×','acutance':'Acutance %','bloom_strength':'Bloom %','bloom_size':'Bloom size (4K px)','bloom_threshold':'Bloom threshold (nits)','vignette_strength':'Vignette %','vignette_radius':'Vignette radius','vignette_feather':'Vignette feather'}
         for key in EFFECTS:
             lo,hi=EFFECTS[key];row=QWidget();line=QHBoxLayout(row);line.setContentsMargins(0,0,0,0)
             switch={'halation':'halation_enabled','grain':'grain_enabled','acutance':'acutance_enabled','bloom_strength':'bloom_enabled','vignette_strength':'vignette_enabled'}.get(key)
             if switch:
-                check=QCheckBox();self.film_checks[switch]=check;line.addWidget(check);check.toggled.connect(self.grade_changed)
-            spin=QDoubleSpinBox();spin.setMaximumWidth(100);spin.setRange(lo,hi);spin.setDecimals(2 if hi<=1 else 1);spin.setSingleStep(.05 if hi<=1 else 1);self.film_spins[key]=spin
-            if key in ('halation','grain','acutance'):spin.setToolTip('100% is the selected film stock\'s original strength.')
+                check=QCheckBox('On');self.film_checks[switch]=check;line.addWidget(check);check.toggled.connect(lambda on,k=switch:self.film_effect_toggled(k,on))
+            spin=QDoubleSpinBox();spin.setMaximumWidth(100);spin.setRange(lo,hi);small=hi<=8;spin.setDecimals(2 if small else 1);spin.setSingleStep(.05 if small else 1);self.film_spins[key]=spin
+            if key in ('halation','grain','acutance'):spin.setToolTip('100% is the stock default. Up to 1000% is available for a stronger creative effect. Adjusting the amount turns the effect on.')
             if key=='acutance':spin.setToolTip('Film edge contrast in the negative. 100% is the stock default; Sharpness is a separate manual adjustment.')
             if key in ('halation','grain','softness','acutance','bloom_strength','vignette_strength'):
-                slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(0,int(hi*10));line.addWidget(slider,1)
+                slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(0,int(hi*10));self.film_sliders[key]=slider;line.addWidget(slider,1)
                 slider.valueChanged.connect(lambda v,s=spin:s.setValue(v/10))
                 spin.valueChanged.connect(lambda v,s=slider:self.sync_slider(s,round(v*10)))
-            line.addWidget(spin);spin.valueChanged.connect(self.grade_changed);filmform.addRow(names[key],row)
-        self.film_seed=QSpinBox();self.film_seed.setRange(0,2147483647);self.film_seed.valueChanged.connect(self.grade_changed);filmform.addRow('Grain seed',self.film_seed)
+            line.addWidget(spin);spin.valueChanged.connect(lambda value,k=key:self.film_effect_changed(k,value));filmform.addRow(names[key],row)
+        self.film_seed=QSpinBox();self.film_seed.setRange(0,2147483647);self.film_seed.valueChanged.connect(lambda value:self.film_effect_changed('seed',value));filmform.addRow('Grain seed',self.film_seed)
         resetfilm=QPushButton('Reset film');resetfilm.clicked.connect(self.reset_film);filmform.addRow(resetfilm)
         form.addRow(self.film_box);form.addRow(QLabel('Manual colour grading'))
         self.film_stock.currentIndexChanged.connect(self.film_stock_changed);self.film_treatment.currentIndexChanged.connect(self.grade_changed)
@@ -219,13 +223,31 @@ class Window(QMainWindow):
             self.film_stock.setCurrentIndex(STOCKS.index(f['stock']));self.film_treatment.setCurrentIndex(int(f['treatment']=='shadow_open'))
             for k,s in self.film_spins.items():s.setValue(f[k])
             for k,s in self.film_checks.items():s.setChecked(f[k])
+            for k,s in self.film_checks.items():s.setText('On' if f[k] else 'Off')
             self.film_seed.setValue(f['seed']);self.film_box.setEnabled(f['stock']!='none');self.film_box.setVisible(f['stock']!='none');self.film_treatment.setEnabled(f['stock']=='gold200')
         finally:
             for w,old in zip(widgets,previous):w.blockSignals(old)
-        # Synchronize effect sliders after the signal-blocked settings update.
-        for spin in self.film_spins.values():spin.valueChanged.emit(spin.value())
+        # Keep slider synchronization separate from user edits and auto-enable logic.
+        for key,slider in self.film_sliders.items():self.sync_slider(slider,round(f[key]*10))
         self.grade_changed()
-    def film_stock_changed(self):self.set_film_settings(film_defaults(STOCKS[self.film_stock.currentIndex()]))
+    def film_effect_changed(self,key,value):
+        if key=='softness_size' and self.film_spins['softness'].value()==0:self.film_spins['softness'].setValue(film_defaults(STOCKS[self.film_stock.currentIndex()])['softness'])
+        for group,keys in FILM_GROUPS.items():
+            if key not in keys:continue
+            primary=keys[0];check=self.film_checks[group+'_enabled'];on=value>0 if key==primary else True
+            old=check.blockSignals(True);check.setChecked(on);check.setText('On' if on else 'Off');check.blockSignals(old)
+            if on and key!=primary and self.film_spins[primary].value()==0:self.film_spins[primary].setValue(film_defaults(STOCKS[self.film_stock.currentIndex()])[primary])
+            break
+        self.grade_changed()
+    def film_effect_toggled(self,key,on):
+        self.film_checks[key].setText('On' if on else 'Off')
+        primary=FILM_GROUPS[key.removesuffix('_enabled')][0]
+        if on and self.film_spins[primary].value()==0:self.film_spins[primary].setValue(film_defaults(STOCKS[self.film_stock.currentIndex()])[primary])
+        self.grade_changed()
+    def film_stock_changed(self):
+        self.set_film_settings(film_defaults(STOCKS[self.film_stock.currentIndex()]))
+        if self.filename and self.profile.currentIndex()==4 and self.loaded_profile!=4:self.load_preview()
+        elif self.decoder:self.grade_timer.stop();self.apply_grade()
     def reset_film(self):self.film_stock_changed()
     def enable_film_profile(self):
         self.profile.setCurrentIndex(4)
@@ -247,13 +269,15 @@ class Window(QMainWindow):
         if self.profile.currentIndex()!=self.loaded_profile:
             self.stop();self.play_button.setEnabled(False);self.export_button.setEnabled(False);self.status.setText('Load preview to apply the selected recording profile.')
         self.disclosure.setText(('Approximate Action 6 camera transform · LUT-derived with artistic highlight expansion · ' if self.profile.currentIndex()==4 else '')+'Silent preview · Source audio retained on export · 1000-nit HLG master')
-    def load_preview(self):
+    def load_preview(self,*_):
         if not self.filename or self.profile.currentIndex()==0:
             QMessageBox.information(self,'Select input','Open a video and confirm its recording profile first.');return
+        position=self.decoder.position if self.decoder else 0
         self.stop();self.decoder=None;gc.collect()
         try:
             d=hdr_engine.Decoder(self.filename);configure(d,self.profile.currentIndex(),self.grades(),self.films());self._applied_film=self.films();d.attach(int(self.surface.winId()));
-            if not d.next():raise ValueError('No frame decoded.')
+            d.set_bypass(self.before.isChecked())
+            if not (d.seek(position) if position>0 else d.next()):raise ValueError('No frame decoded.')
             self.decoder=d;self.loaded_profile=self.profile.currentIndex();self.timeline.setRange(0,self.frames-1);self.timeline.setEnabled(True);self.play_button.setEnabled(True);self.export_button.setEnabled(True);self.quality_changed();self.redraw()
         except Exception as e:self.decoder=None;self.message(e)
     def redraw(self):
@@ -262,7 +286,8 @@ class Window(QMainWindow):
         if self.can_navigate_preview() and self.view.native_pixels:
             self.view.zoom,self.view.x,self.view.y=self.decoder.view;self.refresh_preview_navigation()
         if self.playing and self.last_display-self.last_ui<.2:return
-        self.last_ui=self.last_display;self.status.setText(('HDR active' if self.decoder.hdr_active else 'SDR tone-mapped preview')+f' · NVIDIA · Preview 1/{self.scale} · {self.render_count} frames displayed');self.timeline.blockSignals(True)
+        look='BEFORE — all grading and film effects bypassed' if self.before.isChecked() else self.film_stock.currentText()+(' · Shadow-open' if self.film_stock.currentIndex()==1 and self.film_treatment.currentIndex() else '')
+        self.last_ui=self.last_display;self.status.setText(('HDR active' if self.decoder.hdr_active else 'SDR tone-mapped preview')+f' · {look} · Preview 1/{self.scale} · {self.render_count} frames displayed');self.timeline.blockSignals(True)
         if not self.timeline.isSliderDown():self.timeline.setValue(round(self.decoder.position*self.fps))
         self.timeline.blockSignals(False);self.time_label.setText(f'{self.decoder.position:.2f}s / {self.frames/self.fps:.2f}s')
     def stop(self):
@@ -298,7 +323,12 @@ class Window(QMainWindow):
         if not self.playing and (self.view.native_pixels or abs(self.view.zoom-1)>1e-6 or abs(self.view.x-.5)>1e-6 or abs(self.view.y-.5)>1e-6):self.scale=1
         if self.decoder:self.decoder.set_scale(self.scale)
     def grade_changed(self,*_):
-        if hasattr(self,'grade_timer'):self.grade_timer.start()
+        if hasattr(self,'before') and self.before.isChecked():
+            old=self.before.blockSignals(True);self.before.setChecked(False);self.before.blockSignals(old)
+        self.before_changed()
+    def before_changed(self,*_):
+        # Throttle updates: continuous dragging must not keep postponing the render.
+        if hasattr(self,'grade_timer') and not self.grade_timer.isActive():self.grade_timer.start()
     def apply_grade(self):
         if not self.decoder or self.loaded_profile!=self.profile.currentIndex():return
         try:
