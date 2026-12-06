@@ -1,0 +1,52 @@
+# Python and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Native builds and the machine-specific build selection
+.native/
+native-engine.json
+native-engine.json.tmp
+*.pyd
+*.dll
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+
+# Downloaded third-party dependencies (install locally; see README.md)
+ffmpeg-*-full_build-shared/
+assets/*.cube
+*.7z
+*.zip
+
+# Recordings, rendered media, and local validation artifacts
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.mkv
+*.m4v
+validation-*/
+workflow-*/
+gui-export-*/
+film-gui-*/
+film-validation-*/
+preview-validation-*/
+*-results.json
+*-ui.png
+*-screen.png
+film-profile-help.png
+
+# Local credentials and editor settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+.idea/
+.vscode/
